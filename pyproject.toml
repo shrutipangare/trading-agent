@@ -1,0 +1,37 @@
+[project]
+name = "trading-agent"
+version = "0.1.0"
+description = "MCP-native conversational paper trading agent with FinBERT sentiment"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp[cli]>=1.3.0",
+    "fastmcp>=2.0.0",
+    "alpaca-py>=0.26.0",
+    "anthropic>=0.40.0",
+    "transformers>=4.40.0",
+    "torch>=2.4.0",
+    "python-dotenv>=1.0.0",
+    "pydantic>=2.7.0",
+    "pydantic-settings>=2.3.0",
+    "rich>=13.7.0",
+    "aiofiles>=23.2.0",
+    "numpy>=1.26.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-mock>=3.14.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src", "agent", "mock"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

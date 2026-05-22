@@ -1,0 +1,16 @@
+services:
+  trading-agent:
+    build: .
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - ALPACA_API_KEY=${ALPACA_API_KEY:-}
+      - ALPACA_SECRET_KEY=${ALPACA_SECRET_KEY:-}
+    volumes:
+      - trading-state:/root/.trading-agent
+      - ./transcripts:/app/transcripts
+    stdin_open: true
+    tty: true
+    command: ["python", "-m", "agent.cli_agent"]
+
+volumes:
+  trading-state:
