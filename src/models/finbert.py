@@ -1,5 +1,5 @@
 """
-FinBERT promoted from a training script to a production-grade callable service.
+FinBERT promoted from a training script to a production-grade callable service
 
 Design decisions:
   - Singleton instance: model loaded once, reused across all MCP tool calls
@@ -52,7 +52,7 @@ class FinBERTService:
         return torch.device("cpu")
 
     def load(self) -> None:
-        """Lazy-load with double-checked locking. Safe to call repeatedly."""
+        """Lazy-load with double-checked locking. Safe to call repeatedly"""
         if self._loaded:
             return
         with self._lock:
@@ -70,7 +70,7 @@ class FinBERTService:
     # ── Inference ─────────────────────────────────────────────────────────────
 
     def analyze(self, texts: list[str]) -> list[SentimentResult]:
-        """Run FinBERT inference. Auto-batches large inputs."""
+        """Run FinBERT inference. Auto-batches large inputs"""
         self.load()
         results: list[SentimentResult] = []
         for i in range(0, len(texts), self.BATCH_SIZE):
@@ -107,7 +107,7 @@ class FinBERTService:
         return results
 
     def aggregate(self, results: list[SentimentResult]) -> dict:
-        """Aggregate per-headline scores into a single symbol-level signal."""
+        """Aggregate per-headline scores into a single symbol-level signal"""
         if not results:
             return {"label": "neutral", "score": 0.0, "sample_size": 0}
 

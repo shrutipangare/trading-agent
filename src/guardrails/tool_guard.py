@@ -1,4 +1,4 @@
-"""Layer 3 — validate tool call parameters before any MCP tool executes."""
+"""Layer 3 — validate tool call parameters before any MCP tool executes"""
 from __future__ import annotations
 
 from src.guardrails.input_guard import GuardResult

@@ -1,6 +1,6 @@
 """
-Layer 4 — business logic guards run immediately before order submission.
-All checks must pass. First failure blocks the order.
+Layer 4 — business logic guards run immediately before order submission
+All checks must pass. First failure blocks the order
 """
 from __future__ import annotations
 

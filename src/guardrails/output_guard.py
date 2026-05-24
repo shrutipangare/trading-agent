@@ -1,4 +1,4 @@
-"""Layer 5 — validate order confirmations and monitor post-trade exposure."""
+"""Layer 5 — validate order confirmations and monitor post-trade exposure"""
 from __future__ import annotations
 
 from src.guardrails.input_guard import GuardResult

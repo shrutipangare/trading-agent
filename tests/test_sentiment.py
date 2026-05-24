@@ -1,4 +1,4 @@
-"""Tests for the FinBERT production service."""
+"""Tests for the FinBERT production service"""
 from src.models.finbert import get_finbert
 
 

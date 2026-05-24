@@ -1,6 +1,6 @@
 """
-FastMCP server — registers all tools and exposes them via stdio transport.
-Run directly:  uv run python -m src.server [--mock]
+FastMCP server this registers all tools and exposes them via stdio transport
+Run :  uv run python -m src.server [--mock]
 """
 from __future__ import annotations
 

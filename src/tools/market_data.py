@@ -1,4 +1,4 @@
-"""market-data-mcp tools — quotes, bars, news, movers, market status."""
+"""market-data-mcp tools — quotes, bars, news, movers, market status"""
 from __future__ import annotations
 
 from fastmcp import FastMCP

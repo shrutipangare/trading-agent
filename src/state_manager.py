@@ -1,7 +1,7 @@
 """
-Persistent agent state stored in ~/.trading-agent/state.json.
+Persistent agent state stored in ~/.trading-agent/state.json
 Mirrors the pattern from uber-mcp's rides_history.json — one source of truth
-for alerts, trade history, and guard helper data.
+for alerts, trade history, and guard helper data
 """
 from __future__ import annotations
 

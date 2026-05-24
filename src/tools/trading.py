@@ -1,7 +1,7 @@
 """
-alpaca-trading-mcp tools — account, positions, orders.
+alpaca-trading-mcp tools — account, positions, orders
 The confirm=False / confirm=True pattern enforces a mandatory preview step
-before any order reaches the broker, mirroring uber-mcp's safety design.
+before any order reaches the broker, mirroring safety design
 """
 from __future__ import annotations
 

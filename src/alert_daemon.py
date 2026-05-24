@@ -1,5 +1,5 @@
 """
-Background alert daemon — polls prices every 30s and fires conditional orders.
+Background alert daemon — polls prices every 30s and fires conditional orders
 
 For simple conditions ("buy if price < $200"), Alpaca's native day-limit orders
 handle it without a daemon. This daemon handles complex multi-condition logic:

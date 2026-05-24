@@ -1,4 +1,4 @@
-"""Tests for all 5 guardrail layers."""
+"""Tests for all 5 guardrail layers"""
 from src.guardrails.input_guard import check_input
 from src.guardrails.llm_guard import sanitize_text, sanitize_news
 from src.guardrails.tool_guard import validate_symbol, validate_order_params

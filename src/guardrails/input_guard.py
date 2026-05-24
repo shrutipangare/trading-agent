@@ -1,4 +1,4 @@
-"""Layer 1 — sanitize and validate raw user input before the agent sees it."""
+"""Layer 1 — sanitize and validate raw user input before the agent sees it"""
 from __future__ import annotations
 
 import re

@@ -1,6 +1,6 @@
 """
-Wires all 5 guardrail layers into a single callable pipeline.
-All MCP tools and the CLI agent call through this registry.
+Wires all 5 guardrail layers into a single callable pipeline
+All MCP tools and the CLI agent call through this registry
 """
 from __future__ import annotations
 

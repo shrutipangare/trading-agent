@@ -1,5 +1,5 @@
 """
-Conversational REPL — manual agentic loop over the MCP server.
+Conversational REPL — manual agentic loop over the MCP server
 
 Flow:
   1. Spawn src/server.py as a subprocess (stdio transport)
@@ -76,7 +76,13 @@ def _tool_result_content(mcp_result) -> str:
 
 
 async def run(mock: bool = False) -> None:
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    api_key = settings.anthropic_api_key or None   # None → SDK reads ANTHROPIC_API_KEY from env
+    if not api_key:
+        console.print("[red]Error:[/red] ANTHROPIC_API_KEY is not set.\n"
+                      "Add it to [bold].env[/bold]: ANTHROPIC_API_KEY=sk-ant-...")
+        console.print("Get your key at: [link]https://console.anthropic.com/settings/keys[/link]")
+        return
+    client = anthropic.Anthropic(api_key=api_key)
 
     async with stdio_client(_server_params(mock)) as (read, write):
         async with ClientSession(read, write) as session:

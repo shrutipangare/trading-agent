@@ -1,6 +1,6 @@
 """
-Thin wrapper around alpaca-py for trading and market data.
-One class, clean interface — all MCP tools call through here.
+Thin wrapper around alpaca-py for trading and market data
+One class, clean interface — all MCP tools call through here
 """
 from __future__ import annotations
 
