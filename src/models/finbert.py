@@ -8,15 +8,20 @@ Design decisions:
   - Device auto-detection: CUDA > Apple MPS > CPU, no manual config needed
   - Batch inference: processes up to BATCH_SIZE headlines at once to avoid OOM
   - Normalized score: positive_prob - negative_prob maps to [-1.0, +1.0]
+  - Redis cache: results keyed on sha256(text), TTL 1h, graceful degradation
+    Partial-hit pattern: only cache-miss texts go to GPU; hits are served instantly.
   - The MCP tool wrapper in src/tools/sentiment.py is the public interface
 """
 from __future__ import annotations
 
+import logging
 import threading
 from dataclasses import dataclass
 
 import torch
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -70,12 +75,46 @@ class FinBERTService:
     # ── Inference ─────────────────────────────────────────────────────────────
 
     def analyze(self, texts: list[str]) -> list[SentimentResult]:
-        """Run FinBERT inference. Auto-batches large inputs"""
+        """
+        Run FinBERT inference with Redis cache.
+
+        Partial-hit pattern:
+          1. Bulk-fetch all texts from Redis in one round-trip.
+          2. Collect misses — texts not in cache.
+          3. Run FinBERT only on misses (batched).
+          4. Write new results back to cache via pipeline.
+          5. Return results in original input order.
+
+        If Redis is unavailable the cache returns empty dicts and
+        every text goes through inference — no behaviour change.
+        """
         self.load()
-        results: list[SentimentResult] = []
-        for i in range(0, len(texts), self.BATCH_SIZE):
-            results.extend(self._infer_batch(texts[i : i + self.BATCH_SIZE]))
-        return results
+
+        from src.cache.redis_cache import get_cache  # deferred — avoids circular import
+        cache = get_cache()
+
+        # Step 1 — bulk cache lookup
+        cached = cache.get_many(texts)
+        hits = sum(1 for t in texts if t in cached)
+        misses_texts = [t for t in texts if t not in cached]
+
+        if hits:
+            log.debug("SentimentCache: %d hits, %d misses (total %d)", hits, len(misses_texts), len(texts))
+
+        # Step 2 — inference only on misses
+        inferred: dict[str, SentimentResult] = {}
+        if misses_texts:
+            fresh: list[SentimentResult] = []
+            for i in range(0, len(misses_texts), self.BATCH_SIZE):
+                fresh.extend(self._infer_batch(misses_texts[i : i + self.BATCH_SIZE]))
+            inferred = dict(zip(misses_texts, fresh))
+
+            # Step 3 — write misses back to cache
+            cache.set_many(list(inferred.items()))
+
+        # Step 4 — reassemble in original order
+        combined = {**cached, **inferred}
+        return [combined[t] for t in texts]
 
     def _infer_batch(self, texts: list[str]) -> list[SentimentResult]:
         inputs = self._tokenizer(

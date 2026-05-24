@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     velocity_limit: int = 10          # max orders per hour
     wash_trade_window: int = 300      # seconds — flag buy+sell of same ticker
 
+    # Redis — sentiment result cache (graceful degradation if unavailable)
+    redis_url: str = "redis://localhost:6379"
+
     # Persistent state directory
     state_dir: Path = Path.home() / ".trading-agent"
 
