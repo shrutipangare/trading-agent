@@ -9,8 +9,8 @@ import uuid
 from datetime import datetime, timedelta
 
 _ACCOUNT = {
-    "equity": 101_432.20, "cash": 94_890.50,
-    "buying_power": 189_781.00, "portfolio_value": 101_432.20,
+    "equity": 101_432.20, "last_equity": 100_031.80, "cash": 97_036.70,
+    "buying_power": 194_073.40, "portfolio_value": 101_432.20,
     "day_trade_count": 2, "pattern_day_trader": False,
 }
 
@@ -29,6 +29,18 @@ _QUOTES: dict[str, dict] = {
     "SPY":  {"symbol": "SPY",  "bid": 589.50, "ask": 589.80, "mid": 589.65, "bid_size": 500, "ask_size": 400},
     "AMZN": {"symbol": "AMZN", "bid": 195.10, "ask": 195.60, "mid": 195.35, "bid_size": 90,  "ask_size": 110},
 }
+
+_NAMES = {"AAPL": "Apple", "TSLA": "Tesla", "NVDA": "Nvidia", "MSFT": "Microsoft", "SPY": "S&P 500 ETF", "AMZN": "Amazon"}
+
+
+def _known(symbol: str) -> str:
+    """The ticker for a ticker or company name. Refuses anything without sample data."""
+    wanted = symbol.strip().upper()
+    for ticker, name in _NAMES.items():
+        if wanted in (ticker, name.upper()):
+            return ticker
+    raise ValueError(f"No sample data for {symbol}. This demo only has {', '.join(_NAMES)}.")
+
 
 _NEWS: dict[str, list[dict]] = {
     "AAPL": [
@@ -52,6 +64,9 @@ _NEWS: dict[str, list[dict]] = {
 
 
 class MockAlpacaClient:
+    def __init__(self) -> None:
+        self._orders: list[dict] = []
+
     def get_account(self) -> dict:
         return _ACCOUNT
 
@@ -59,28 +74,37 @@ class MockAlpacaClient:
         return _POSITIONS
 
     def get_orders(self, status: str = "open") -> list[dict]:
-        return []
+        return [] if status == "closed" else list(self._orders)
 
     def place_order(self, symbol, qty, side, order_type="market",
                     limit_price=None, stop_price=None, time_in_force="day") -> dict:
-        return {
+        order = {
             "id": f"mock-{uuid.uuid4().hex[:8]}",
             "symbol": symbol.upper(), "qty": qty, "type": order_type,
             "side": side, "limit_price": limit_price, "stop_price": stop_price,
             "status": "accepted", "created_at": datetime.utcnow().isoformat(),
         }
+        self._orders.append(order)
+        return order
 
     def cancel_order(self, order_id: str) -> bool:
-        return True
+        before = len(self._orders)
+        self._orders = [o for o in self._orders if o["id"] != order_id]
+        return len(self._orders) < before
 
     def cancel_all_orders(self) -> int:
-        return 0
+        count = len(self._orders)
+        self._orders = []
+        return count
 
     def get_quote(self, symbol: str) -> dict:
-        return _QUOTES.get(symbol.upper(), {
-            "symbol": symbol.upper(), "bid": 99.50, "ask": 100.50, "mid": 100.00,
-            "bid_size": 100, "ask_size": 100,
-        })
+        ticker = _known(symbol)
+        if ticker != symbol.upper():
+            raise ValueError(f"{symbol} is a company name. Use its ticker, {ticker}.")
+        return _QUOTES[ticker]
+
+    def get_daily_change(self, symbol: str) -> float:
+        return 0.004
 
     def get_bars(self, symbol: str, timeframe: str = "1Day", days: int = 30) -> list[dict]:
         base = self.get_quote(symbol)["mid"]
@@ -103,7 +127,8 @@ class MockAlpacaClient:
         ])
 
     def get_asset(self, symbol: str) -> dict:
-        return {"symbol": symbol.upper(), "name": f"{symbol} Inc.", "tradable": True,
+        ticker = _known(symbol)
+        return {"symbol": ticker, "name": _NAMES[ticker], "tradable": True,
                 "shortable": True, "fractionable": True, "status": "active"}
 
     def get_market_clock(self) -> dict:

@@ -5,9 +5,11 @@ for alerts, trade history, and guard helper data
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import uuid
-from datetime import datetime
+from contextlib import contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from src.config import settings
@@ -18,8 +20,6 @@ class StateManager:
 
     def __init__(self) -> None:
         self._state = self._load()
-        self._pending_order: dict | None = None  # awaiting confirm=True
-        self._spy_change: float | None = None    # cached for circuit breaker
 
     def _load(self) -> dict:
         if self._STATE_FILE.exists():
@@ -30,26 +30,19 @@ class StateManager:
             "trades": [],
             "order_timestamps": [],
             "last_trades": {},
-            "daily_pnl_pct": 0.0,
         }
 
     def _save(self) -> None:
         with open(self._STATE_FILE, "w") as f:
             json.dump(self._state, f, indent=2, default=str)
 
-    # ── Pending order (confirm flow) ──────────────────────────────────────────
-
-    def set_pending(self, params: dict) -> None:
-        self._pending_order = params
-
-    def get_pending(self) -> dict | None:
-        return self._pending_order
-
-    def clear_pending(self) -> None:
-        self._pending_order = None
-
-    def has_pending(self) -> bool:
-        return self._pending_order is not None
+    @contextmanager
+    def lock(self):
+        """Hold the state file exclusively across sessions, with fresh data loaded."""
+        with open(self._STATE_FILE.with_suffix(".lock"), "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)  # released when the file closes
+            self._state = self._load()
+            yield
 
     # ── Price alerts ──────────────────────────────────────────────────────────
 
@@ -63,35 +56,48 @@ class StateManager:
         order_type: str | None = None,
     ) -> str:
         alert_id = f"alert-{uuid.uuid4().hex[:8]}"
-        self._state["alerts"].append({
-            "id": alert_id,
-            "symbol": symbol.upper(),
-            "condition": condition,   # "lt" | "gt"
-            "price": price,
-            "action": action,         # "notify" | "buy" | "sell"
-            "qty": qty,
-            "order_type": order_type,
-            "created_at": datetime.utcnow().isoformat(),
-            "triggered": False,
-        })
-        self._save()
+        with self.lock():
+            self._state["alerts"].append({
+                "id": alert_id,
+                "symbol": symbol.upper(),
+                "condition": condition,   # "lt" | "gt"
+                "price": price,
+                "action": action,         # "notify" | "buy" | "sell"
+                "qty": qty,
+                "order_type": order_type,
+                "created_at": datetime.utcnow().isoformat(),
+                "triggered": False,
+            })
+            self._save()
         return alert_id
 
     def get_active_alerts(self) -> list[dict]:
-        return [a for a in self._state["alerts"] if not a.get("triggered")]
+        with self.lock():  # reload, another session may have added some
+            return [a for a in self._state["alerts"] if not a.get("triggered")]
 
-    def trigger_alert(self, alert_id: str) -> None:
-        for a in self._state["alerts"]:
-            if a["id"] == alert_id:
-                a["triggered"] = True
-                a["triggered_at"] = datetime.utcnow().isoformat()
-        self._save()
+    def claim_triggered(self, prices: dict[str, float]) -> list[dict]:
+        """Mark and return alerts whose price was reached. Only one session gets each alert."""
+        claimed = []
+        with self.lock():
+            for a in self._state["alerts"]:
+                price = prices.get(a["symbol"])
+                if a.get("triggered") or not price:
+                    continue
+                if price < a["price"] if a["condition"] == "lt" else price > a["price"]:
+                    a["triggered"] = True
+                    a["triggered_at"] = datetime.utcnow().isoformat()
+                    a["triggered_price"] = price
+                    claimed.append(a)
+            if claimed:
+                self._save()
+        return claimed
 
     def cancel_alert(self, alert_id: str) -> bool:
-        before = len(self._state["alerts"])
-        self._state["alerts"] = [a for a in self._state["alerts"] if a["id"] != alert_id]
-        self._save()
-        return len(self._state["alerts"]) < before
+        with self.lock():
+            before = len(self._state["alerts"])
+            self._state["alerts"] = [a for a in self._state["alerts"] if a["id"] != alert_id]
+            self._save()
+            return len(self._state["alerts"]) < before
 
     # ── Trade history ─────────────────────────────────────────────────────────
 
@@ -122,14 +128,31 @@ class StateManager:
     def get_trade_history(self, limit: int = 50) -> list[dict]:
         return self._state["trades"][-limit:]
 
+    # ── Decision log ──────────────────────────────────────────────────────────
+
+    def log_decision(self, entry: dict) -> None:
+        """Append one line to decisions.jsonl. Lines are never changed or removed."""
+        line = json.dumps({"time": datetime.utcnow().isoformat() + "Z", **entry}, default=str)
+        with open(self._STATE_FILE.with_name("decisions.jsonl"), "a") as f:
+            f.write(line + "\n")
+
     # ── Guard helpers ─────────────────────────────────────────────────────────
 
     def get_order_count_last_hour(self) -> int:
-        from datetime import timezone
-        cutoff = datetime.now(timezone.utc).timestamp() - 3600
+        cutoff = datetime.utcnow() - timedelta(hours=1)
         return sum(
             1 for ts in self._state.get("order_timestamps", [])
-            if datetime.fromisoformat(ts).timestamp() > cutoff
+            if datetime.fromisoformat(ts) > cutoff
+        )
+
+    def is_duplicate(self, order: dict, window: int) -> bool:
+        """True if an identical order was placed in the last `window` seconds."""
+        cutoff = datetime.utcnow() - timedelta(seconds=window)
+        keys = ("symbol", "qty", "side", "order_type", "limit_price", "stop_price")
+        return any(
+            datetime.fromisoformat(t["created_at"]) > cutoff
+            and all(t.get(k) == order[k] for k in keys)
+            for t in self._state["trades"]
         )
 
     def get_last_trade(self, symbol: str) -> dict | None:
@@ -137,16 +160,3 @@ class StateManager:
         if rec is None:
             return None
         return {**rec, "timestamp": datetime.fromisoformat(rec["timestamp"])}
-
-    def get_daily_pnl_pct(self) -> float:
-        return self._state.get("daily_pnl_pct", 0.0)
-
-    def update_daily_pnl_pct(self, pct: float) -> None:
-        self._state["daily_pnl_pct"] = pct
-        self._save()
-
-    def get_spy_daily_change(self) -> float | None:
-        return self._spy_change
-
-    def update_spy_change(self, change: float) -> None:
-        self._spy_change = change

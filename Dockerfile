@@ -1,21 +1,20 @@
 FROM python:3.12-slim
 
 WORKDIR /app
+ENV HF_HOME=/opt/huggingface DATA_DIR=/data
 
-# Install uv for fast dependency resolution
-RUN pip install uv
+RUN pip install --no-cache-dir uv
 
-# Install dependencies first (layer cached unless pyproject.toml changes)
-COPY pyproject.toml .
-RUN uv sync --no-dev
+# Dependencies first, so this layer is reused until they change
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
 
-# Copy source after deps to maximise layer cache hits
+# Put the FinBERT model in the image, so the first visitor does not wait for a download
+RUN .venv/bin/python -c "from transformers import pipeline; pipeline('text-classification', 'ProsusAI/finbert')"
+
 COPY . .
 
-# Web UI listens on 8000
 EXPOSE 8000
 
-# Default: web UI in mock mode
-# Override with: docker run ... python -m agent.cli_agent --mock  (CLI)
-#                docker run ... python -m src.webapp               (live paper trading)
-CMD ["uv", "run", "python", "-m", "src.webapp", "--mock"]
+# Needs ANTHROPIC_API_KEY and DEMO_CODE. Visitor data goes to /data, so mount a volume there
+CMD [".venv/bin/python", "-m", "src.webapp", "--mock"]

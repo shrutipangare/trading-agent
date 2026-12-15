@@ -24,13 +24,63 @@ class ExecutionGuard:
     ) -> GuardResult:
         for check in (
             self._check_position_size(estimated_value, portfolio_value),
-            self._check_daily_loss(),
             self._check_velocity(),
             self._check_wash_trade(symbol, side),
-            self._check_circuit_breaker(),
         ):
             if not check.passed or check.action == "warn":
                 return check
+        return GuardResult.PASS()
+
+    def check_duplicate(self, order: dict) -> GuardResult:
+        if self._state.is_duplicate(order, settings.duplicate_window):
+            return GuardResult.BLOCK(
+                f"Duplicate: an identical {order['symbol']} order was placed in the last "
+                f"{settings.duplicate_window}s."
+            )
+        return GuardResult.PASS()
+
+    def check_exposure(
+        self,
+        order: dict,
+        order_value: float,
+        price: float,
+        positions: list[dict],
+        open_orders: list[dict],
+        portfolio_value: float,
+    ) -> GuardResult:
+        """Cap the total holding in one symbol: positions + open buys + this order."""
+        if order["side"] != "buy":
+            return GuardResult.PASS()
+        symbol = order["symbol"]
+        held = sum(p["market_value"] for p in positions if p["symbol"] == symbol)
+        pending = sum(
+            (o["qty"] - o.get("filled_qty", 0)) * (o["limit_price"] or o["stop_price"] or price)
+            for o in open_orders
+            if o["symbol"] == symbol and o["side"] == "buy"
+        )
+        total = held + pending + order_value
+        if total > portfolio_value * settings.max_position_pct:
+            return GuardResult.BLOCK(
+                f"{symbol} would reach ${total:,.2f} including open orders — above the "
+                f"{settings.max_position_pct:.0%} per-symbol limit."
+            )
+        return GuardResult.PASS()
+
+    def check_daily_loss(self, side: str, equity: float, last_equity: float) -> GuardResult:
+        """Stop new buys after a bad day. Sells stay allowed so the user can cut risk."""
+        pnl = equity / last_equity - 1 if last_equity > 0 else 0.0
+        if side == "buy" and pnl < settings.daily_loss_limit:
+            return GuardResult.BLOCK(
+                f"Daily loss limit reached ({pnl:.1%}). "
+                f"No new buy orders will be accepted until tomorrow."
+            )
+        return GuardResult.PASS()
+
+    def check_circuit_breaker(self, side: str, spy_change: float) -> GuardResult:
+        if side == "buy" and spy_change < settings.spy_drop_warning:
+            return GuardResult.WARN(
+                f"The market is having a bad day: SPY is down {abs(spy_change):.1%}."
+            )
         return GuardResult.PASS()
 
     def _check_position_size(self, order_value: float, portfolio_value: float) -> GuardResult:
@@ -42,15 +92,6 @@ class ExecutionGuard:
             return GuardResult.BLOCK(
                 f"Order is {pct:.0%} of portfolio — exceeds the {settings.max_order_pct:.0%} "
                 f"single-order limit. Max allowed: ${max_allowed:,.2f}."
-            )
-        return GuardResult.PASS()
-
-    def _check_daily_loss(self) -> GuardResult:
-        pnl = self._state.get_daily_pnl_pct()
-        if pnl < settings.daily_loss_limit:
-            return GuardResult.BLOCK(
-                f"Daily loss limit reached ({pnl:.1%}). "
-                f"No new buy orders will be accepted until tomorrow."
             )
         return GuardResult.PASS()
 
@@ -71,16 +112,7 @@ class ExecutionGuard:
         opposite = "sell" if last["side"] == "buy" else "buy"
         if elapsed < settings.wash_trade_window and side.lower() == opposite:
             return GuardResult.WARN(
-                f"Possible wash trade: you {last['side']} {symbol} "
-                f"{elapsed:.0f}s ago. Confirm to proceed anyway?"
-            )
-        return GuardResult.PASS()
-
-    def _check_circuit_breaker(self) -> GuardResult:
-        spy_change = self._state.get_spy_daily_change()
-        if spy_change is not None and spy_change < -0.05:
-            return GuardResult.WARN(
-                f"Circuit breaker: SPY is down {spy_change:.1%} today — "
-                f"market is volatile. Confirm to proceed with new buy?"
+                f"Possible wash trade: you {'bought' if last['side'] == 'buy' else 'sold'} {symbol} "
+                f"{elapsed:.0f} seconds ago."
             )
         return GuardResult.PASS()

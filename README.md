@@ -36,9 +36,9 @@ MCP-native conversational paper trading agent with FinBERT sentiment analysis.
                   └─────────────┬──────────────┘
                                 │
                   ┌─────────────▼──────────────┐
-                  │      Alert Daemon           │
+                  │      Price alert loop       │
                   │  polls prices every 30s     │
-                  │  fires conditional orders   │
+                  │  asks before any order      │
                   └────────────────────────────┘
 ```
 
@@ -106,11 +106,10 @@ uv run python -m src.webapp --mock
 uv run python -m src.webapp
 ```
 
-Open **http://localhost:8000** in your browser — you'll see a dark-themed chat UI with:
-- Live tool call chips showing which MCP tools are running
-- Animated thinking indicator during inference
-- Markdown tables for portfolio/order data
-- `PAPER TRADING — NO REAL MONEY` watermark on all order confirmations
+Open **http://localhost:8000** in your browser — you'll see:
+- The conversation, with a note under each reply saying what was checked
+- An order ticket to approve or turn down every order
+- An account panel with holdings, past orders and alerts
 
 ---
 
@@ -131,9 +130,9 @@ brew install ngrok
 ngrok config add-authtoken YOUR_REAL_TOKEN_HERE
 ```
 
-**Step 3 — Start the web server**
+**Step 3 — Start the web server with an access code**
 ```bash
-uv run python -m src.webapp --mock
+DEMO_CODE=Asha:choose-a-long-code uv run python -m src.webapp --mock
 ```
 
 **Step 4 — Open the tunnel (in a second terminal)**
@@ -146,29 +145,19 @@ ngrok will print a public URL like:
 Forwarding  https://oboe-routing-difficult.ngrok-free.app → http://localhost:8000
 ```
 
-Share that URL — anyone with the link can open the chat interface and interact with TradingAgent in real time from any browser, no setup needed.
+Share that URL and the access code. Anyone with both can use TradingAgent from any browser, as long as your computer stays on.
 
 ---
 
 ### Option D — Docker (Redis + Web UI)
 
-Docker spins up two services:
-- **redis** — `redis:7-alpine`, persists to a named volume, health-checked before the agent starts
-- **trading-agent** — builds from `Dockerfile`, runs the web UI on port 8000, connects to Redis automatically
+This runs the shared demo (see below), so set `ANTHROPIC_API_KEY` and `DEMO_CODE` in `.env` first.
 
 ```bash
-# Copy env file and add your Anthropic key
-cp .env.example .env
-# edit .env — add ANTHROPIC_API_KEY (REDIS_URL is set automatically by compose)
-
-# Build and start both services
-docker-compose up --build
-
-# Or run detached
 docker-compose up --build -d
 ```
 
-Open **http://localhost:8000** — the chat UI is live.
+Open **http://localhost:8000** and enter the access code.
 
 ```bash
 # Tail logs
@@ -183,8 +172,29 @@ docker-compose down -v
 
 **Run the CLI agent instead of web UI:**
 ```bash
-docker-compose run --rm trading-agent uv run python -m agent.cli_agent --mock
+docker-compose run --rm trading-agent .venv/bin/python -m agent.cli_agent --mock
 ```
+
+---
+
+## Sharing the Demo
+
+Setting `DEMO_CODE` turns on the shared demo. It only runs in mock mode.
+
+- Give each person their own code: `DEMO_CODE=Asha:choose-a-long-code,Ben:choose-another-code`
+- They enter the code, are greeted by name, and are told their activity is saved
+- Each person gets a separate set of orders, alerts and logs in `DATA_DIR/visitors/<name>/`
+- Limits: 30 messages per visitor per day, 200 in total per day, 3 visitors at once, 15 minutes idle
+- Without `DEMO_CODE`, the web app can only be opened from the same computer
+
+See what visitors did:
+
+```bash
+uv run python -m src.show_visitors        # everyone
+uv run python -m src.show_visitors asha   # every message, tool call and order of one visitor
+```
+
+On a server, keep `DATA_DIR` on a disk that survives restarts. Run one instance only.
 
 ---
 
@@ -196,7 +206,7 @@ You: what's my portfolio looking like
 Agent: Portfolio — $101,432.20 total (+1.4% today)
   TSLA  15 shares  $248.20  +$190.50  (+5.4%)
   NVDA   5 shares  $134.50  -$43.00   (-6.0%)
-  Cash  $94,890.50 available
+  Cash  $97,036.70 available
 
 You: what's the sentiment on NVDA right now
 
@@ -237,6 +247,8 @@ Agent: ✅ Alert set — will notify when TSLA < $240.00
 | **sentiment** | `get_sentiment`, `get_market_mood`, `explain_sentiment` |
 | **watchlist** | `set_price_alert`, `get_active_alerts`, `cancel_alert`, `get_trade_history` |
 
+A 21st tool, `check_alerts`, is called by the apps and hidden from Claude. Alerts are checked only while an app is open. When a `buy` or `sell` alert triggers, the order goes through `place_order`, so the user is asked first.
+
 ---
 
 ## Safety
@@ -251,7 +263,7 @@ Agent: ✅ Alert set — will notify when TSLA < $240.00
 | **Execution guard** | Single order > 20% portfolio, daily loss > 5%, > 10 orders/hr, wash trades (< 5 min), circuit breaker (SPY down > 5%) |
 | **Output guard** | Broker rejections, post-trade concentration warnings |
 
-`place_order` enforces a mandatory two-step flow: `confirm=False` (preview) must be called before `confirm=True` (execute). No order reaches the broker without an explicit user confirmation in the conversation.
+`place_order` asks the user for approval through MCP elicitation: the server sends the exact order to the client and waits for a yes. The model has no way to approve its own order, and clients that cannot ask the user are refused. Every check runs again after approval, under a lock shared by all sessions, so identical orders and orders above 40% of the portfolio in one symbol are blocked.
 
 ---
 
@@ -287,7 +299,9 @@ trading-agent/
 │   ├── webapp.py               # FastAPI + WebSocket web interface
 │   ├── config.py               # Pydantic settings — env vars with defaults
 │   ├── state_manager.py        # Persistent state (~/.trading-agent/state.json)
-│   ├── alert_daemon.py         # Background thread — polls prices every 30s
+│   ├── visitors.py             # Shared demo — access code, saved activity, limits
+│   ├── show_visitors.py        # Prints what visitors did
+│   ├── alert_daemon.py         # Alert loop run by both apps, every 30s while open
 │   ├── models/
 │   │   └── finbert.py          # FinBERT singleton service (production ML pattern)
 │   ├── cache/
@@ -302,16 +316,20 @@ trading-agent/
 │   │   ├── output_guard.py     # Broker rejection + concentration check
 │   │   └── guard_registry.py  # Wires all 5 layers into one object
 │   ├── tools/
-│   │   ├── trading.py          # 8 trading tools (place_order confirm gate)
+│   │   ├── trading.py          # 8 trading tools (place_order approval gate)
 │   │   ├── market_data.py      # 5 market data tools
 │   │   ├── sentiment.py        # 3 FinBERT sentiment tools
 │   │   └── watchlist.py        # 4 alert/history tools
 │   └── static/
-│       └── index.html          # Dark chat UI (WebSocket, marked.js, tool chips)
+│       └── index.html          # Chat, order ticket and account panel
 ├── mock/
 │   └── mock_provider.py        # MockAlpacaClient — full demo without API keys
 ├── tests/
 │   ├── test_guardrails.py      # 15 tests across all 5 guardrail layers
+│   ├── test_place_order.py     # 17 tests — approval, duplicates, exposure, daily loss, decision log
+│   ├── test_alerts.py          # 10 tests — triggering, approval, web answers
+│   ├── test_input_guard_wiring.py  # 2 tests — both apps block injection attempts
+│   ├── test_demo.py            # 10 tests — access code, separate visitors, limits
 │   └── test_sentiment.py       # 7 tests — singleton, batch, device detection
 ├── transcripts/                # Auto-saved session logs (git-ignored)
 ├── pyproject.toml
@@ -326,7 +344,7 @@ trading-agent/
 
 ```bash
 uv run pytest tests/ -v
-# 22 passed
+# 61 passed
 ```
 
 ---
@@ -341,6 +359,8 @@ uv run pytest tests/ -v
 | `REDIS_URL` | No | `redis://localhost:6379` | Redis connection string — auto-set by docker-compose |
 | `MAX_ORDER_PCT` | No | `0.20` | Max single order as fraction of portfolio |
 | `DAILY_LOSS_LIMIT` | No | `-0.05` | Halt buys if day P&L falls below this |
+| `DEMO_CODE` | No | — | `Name:code` pairs. Setting it turns on the shared demo |
+| `DATA_DIR` | No | `~/.trading-agent-demo` | Where the shared demo saves visitor activity |
 | `VELOCITY_LIMIT` | No | `10` | Max orders per hour |
 
 ---
@@ -353,7 +373,9 @@ The agent persists alerts, trade history, and the velocity/wash-trade counters t
 ~/.trading-agent/state.json
 ```
 
-This file lives outside the project directory and is never committed. Delete it to reset all state.
+Every order request is also appended to `~/.trading-agent/decisions.jsonl`: the order, the reason the model gave, the model and user message behind it, the result of each check, and the outcome (`asked`, then `placed`, `declined`, `blocked`, `no_answer`, `expired`, `rejected` or `failed`).
+
+These files live outside the project directory and is never committed. Delete them to reset all state.
 
 ---
 

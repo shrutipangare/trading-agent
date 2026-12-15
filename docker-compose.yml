@@ -20,17 +20,14 @@ services:
       - "8000:8000"
     environment:
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - ALPACA_API_KEY=${ALPACA_API_KEY:-}
-      - ALPACA_SECRET_KEY=${ALPACA_SECRET_KEY:-}
+      - DEMO_CODE=${DEMO_CODE:?Set DEMO_CODE in .env, as Name:code,Name:code}
       - REDIS_URL=redis://redis:6379
     volumes:
-      - trading-state:/root/.trading-agent
-      - ./transcripts:/app/transcripts
+      - demo-data:/data
     depends_on:
       redis:
         condition: service_healthy
-    command: ["uv", "run", "python", "-m", "src.webapp", "--mock"]
 
 volumes:
-  trading-state:
+  demo-data:
   redis-data:
