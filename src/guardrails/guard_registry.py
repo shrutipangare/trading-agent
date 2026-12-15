@@ -39,6 +39,18 @@ class GuardRegistry:
     ) -> GuardResult:
         return self._execution.check_all(symbol, qty, side, estimated_value, portfolio_value)
 
+    def check_duplicate(self, order: dict) -> GuardResult:
+        return self._execution.check_duplicate(order)
+
+    def check_exposure(self, **kwargs) -> GuardResult:
+        return self._execution.check_exposure(**kwargs)
+
+    def check_daily_loss(self, side: str, equity: float, last_equity: float) -> GuardResult:
+        return self._execution.check_daily_loss(side, equity, last_equity)
+
+    def check_circuit_breaker(self, side: str, spy_change: float) -> GuardResult:
+        return self._execution.check_circuit_breaker(side, spy_change)
+
     # Layer 5 — output
     def validate_confirmation(self, order: dict) -> GuardResult:
         return validate_confirmation(order)

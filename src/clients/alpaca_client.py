@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from alpaca.data.historical import NewsClient, StockHistoricalDataClient
-from alpaca.data.requests import NewsRequest, StockBarsRequest, StockLatestQuoteRequest
+from alpaca.data.requests import NewsRequest, StockBarsRequest, StockLatestQuoteRequest, StockSnapshotRequest
 from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 from alpaca.trading.client import TradingClient
 from alpaca.trading.enums import OrderSide, TimeInForce
@@ -44,6 +44,7 @@ class AlpacaClient:
         a = self.trading.get_account()
         return {
             "equity": float(a.equity),
+            "last_equity": float(a.last_equity),  # at the previous market close
             "cash": float(a.cash),
             "buying_power": float(a.buying_power),
             "portfolio_value": float(a.portfolio_value),
@@ -142,14 +143,20 @@ class AlpacaClient:
 
     def get_quote(self, symbol: str) -> dict:
         q = self.data.get_stock_latest_quote(StockLatestQuoteRequest(symbol_or_symbols=symbol))[symbol]
+        bid, ask = float(q.bid_price), float(q.ask_price)
         return {
             "symbol": symbol,
-            "bid": float(q.bid_price),
-            "ask": float(q.ask_price),
-            "mid": round((float(q.bid_price) + float(q.ask_price)) / 2, 4),
+            "bid": bid,
+            "ask": ask,
+            "mid": round((bid + ask) / 2, 4) if bid and ask else bid or ask,  # a side can be 0 after hours
             "bid_size": int(q.bid_size),
             "ask_size": int(q.ask_size),
         }
+
+    def get_daily_change(self, symbol: str) -> float:
+        """Change since the previous close, e.g. -0.02 for down 2%."""
+        s = self.data.get_stock_snapshot(StockSnapshotRequest(symbol_or_symbols=symbol))[symbol]
+        return float(s.daily_bar.close) / float(s.previous_daily_bar.close) - 1
 
     def get_bars(self, symbol: str, timeframe: str = "1Day", days: int = 30) -> list[dict]:
         tf_map = {

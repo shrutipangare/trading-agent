@@ -1,85 +1,65 @@
 """
-Background alert daemon — polls prices every 30s and fires conditional orders
+Price alert loop, run by the CLI and web app while they are open
 
-For simple conditions ("buy if price < $200"), Alpaca's native day-limit orders
-handle it without a daemon. This daemon handles complex multi-condition logic:
-  "buy AAPL if price < $200 AND sentiment is positive"
-  "notify me when TSLA drops below $230"
+The server finds alerts whose price was reached. 'notify' alerts are shown to
+the user. 'buy' and 'sell' alerts go through place_order like any other order,
+so every check runs and the user is asked before anything is placed.
 """
 from __future__ import annotations
 
 import asyncio
-import threading
-from datetime import datetime
-from typing import Callable
+from typing import Awaitable, Callable
+
+from mcp import ClientSession
+
+from src.config import settings
+
+# Called by the apps, not shown to Claude
+APP_ONLY_TOOLS = {"check_alerts"}
+
+Notify = Callable[[str], Awaitable[None]]
 
 
-class AlertDaemon:
-    POLL_INTERVAL = 30  # seconds
+async def check_once(session: ClientSession, notify: Notify) -> None:
+    result = await session.call_tool("check_alerts", {})
+    if result.isError:
+        raise RuntimeError(result.content[0].text)
 
-    def __init__(
-        self,
-        state_manager,
-        on_alert: Callable[[str, dict], None],
-    ) -> None:
-        self._state = state_manager
-        self._on_alert = on_alert  # callback to print notification in REPL
-        self._thread: threading.Thread | None = None
-        self._running = False
+    for alert in result.structuredContent["result"]:
+        symbol, action, qty = alert["symbol"], alert["action"], alert["qty"]
+        moved = "below" if alert["condition"] == "lt" else "above"
+        event = f"{symbol} is ${alert['triggered_price']:,.2f}, {moved} your ${alert['price']:,.2f} alert"
+        await notify(event)
+        if action == "notify":
+            continue
 
-    def start(self) -> None:
-        if self._running:
-            return
-        self._running = True
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
+        order_type = alert["order_type"] or "market"
+        placed = await session.call_tool(
+            "place_order",
+            {
+                "symbol": symbol, "qty": qty, "side": action, "order_type": order_type,
+                "limit_price": alert["price"] if order_type == "limit" else None,
+                "reason": f"Price alert: {event}",
+            },
+            meta={"agent": {"source": "price alert", "alert_id": alert["id"]}},
+        )
+        order = placed.structuredContent or {}
+        if placed.isError or "error" in order:
+            await notify(f"Alert order not placed: {order.get('error') or placed.content[0].text}")
+        else:
+            await notify(f"Alert order placed: {action} {qty:g} {symbol} (ID: {order['id']})")
 
-    def stop(self) -> None:
-        self._running = False
 
-    def _run(self) -> None:
-        asyncio.run(self._loop())
-
-    async def _loop(self) -> None:
-        while self._running:
-            alerts = self._state.get_active_alerts()
-            if alerts:
-                symbols = list({a["symbol"] for a in alerts})
-                await self._check_prices(symbols, alerts)
-            await asyncio.sleep(self.POLL_INTERVAL)
-
-    async def _check_prices(self, symbols: list[str], alerts: list[dict]) -> None:
-        from src.clients.alpaca_client import AlpacaClient
-        client = AlpacaClient()
-
-        for symbol in symbols:
-            try:
-                price = client.get_quote(symbol)["mid"]
-            except Exception:
-                continue
-
-            for alert in alerts:
-                if alert["symbol"] != symbol:
-                    continue
-                if self._condition_met(alert, price):
-                    self._state.trigger_alert(alert["id"])
-                    self._on_alert(symbol, {
-                        "alert_id": alert["id"],
-                        "symbol": symbol,
-                        "triggered_price": price,
-                        "target_price": alert["price"],
-                        "condition": alert["condition"],
-                        "action": alert["action"],
-                        "qty": alert.get("qty"),
-                        "timestamp": datetime.utcnow().isoformat(),
-                    })
-
-    @staticmethod
-    def _condition_met(alert: dict, price: float) -> bool:
-        match alert["condition"]:
-            case "lt":
-                return price < alert["price"]
-            case "gt":
-                return price > alert["price"]
-            case _:
-                return False
+async def watch_alerts(session: ClientSession, notify: Notify, busy: asyncio.Lock) -> None:
+    """Check every few seconds. `busy` keeps alerts from interrupting Claude mid-turn."""
+    failing = False
+    while True:
+        await asyncio.sleep(settings.alert_poll_seconds)
+        try:
+            async with busy:
+                await check_once(session, notify)
+            failing = False
+        except Exception as e:
+            if not failing:  # say it once, not on every retry
+                await notify(f"Price alerts are not working right now, still retrying: {e}")
+            failing = True
